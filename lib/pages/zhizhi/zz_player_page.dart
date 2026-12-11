@@ -22,8 +22,9 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 /// 儿童全屏播放页
 ///
 /// - 直接横屏全屏，只有播放/暂停/退出/投屏
-/// - 从第一条开始累计观看时长，单条放完自动接下一条，到了时长就停
-/// - 不放弹幕、评论、分集、推荐
+/// - 左上常驻片名，多 P 时左下给上一集/下一集
+/// - 从第一条开始累计观看时长，一集放完接下一集、整部放完接下一条，到了时长就停
+/// - 不放弹幕、评论、推荐
 class ZzPlayerPage extends StatefulWidget {
   const ZzPlayerPage({
     super.key,
@@ -61,6 +62,12 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
 
   ZzSource? _source;
 
+  /// 当前视频的分集列表（单 P 视频只有一条或为空）
+  List<ZzPart> _parts = const [];
+
+  /// 正在放第几集，从 0 开始
+  int _partIndex = 0;
+
   /// 空降助手给的片头/片尾/广告片段，播放时自动跳过
   List<ZzSkipSegment> _segments = const [];
 
@@ -80,6 +87,26 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
   Duration get _remaining {
     final left = widget.limit - _watched.value;
     return left.isNegative ? Duration.zero : left;
+  }
+
+  ZzVideoItem? get _item =>
+      widget.videos.isEmpty ? null : widget.videos[_index];
+
+  ZzPart? get _part =>
+      _partIndex >= 0 && _partIndex < _parts.length ? _parts[_partIndex] : null;
+
+  /// 多 P 视频才有上一集/下一集
+  bool get _hasParts => _parts.length > 1;
+
+  String get _title => _item?.title ?? '';
+
+  String? get _partLabel {
+    if (!_hasParts) return null;
+    final part = _part;
+    final name = part?.title ?? '';
+    return name.isEmpty
+        ? '第 ${_partIndex + 1}/${_parts.length} 集'
+        : '第 ${_partIndex + 1}/${_parts.length} 集 · $name';
   }
 
   @override
@@ -156,12 +183,14 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
     }
   }
 
-  Future<void> _playAt(int index) async {
+  Future<void> _playAt(int index, {int partIndex = 0}) async {
     final player = _player;
     if (player == null || _ended) return;
     final token = ++_token;
     setState(() {
       _index = index;
+      _partIndex = partIndex;
+      _parts = const [];
       _resolving = true;
       _error = null;
       _source = null;
@@ -172,7 +201,25 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
     _skipTargetMs = 0;
     await player.pause();
     try {
-      final source = await ZzService.resolve(widget.videos[index].bvid);
+      // 先看这个视频有没有分集：有就按这一集的 cid 取流
+      List<ZzPart> parts = const [];
+      try {
+        parts = await ZzService.fetchParts(widget.videos[index].bvid);
+      } catch (_) {
+        // 分集信息拿不到就当单 P 播，别连正片都不放
+      }
+      if (!mounted || token != _token || _ended) return;
+      final safePart = parts.isEmpty
+          ? 0
+          : partIndex.clamp(0, parts.length - 1);
+      setState(() {
+        _parts = parts;
+        _partIndex = safePart;
+      });
+      final source = await ZzService.resolve(
+        widget.videos[index].bvid,
+        cid: parts.isEmpty ? null : parts[safePart].cid,
+      );
       if (!mounted || token != _token || _ended) return;
       _source = source;
       String url = source.video;
@@ -191,6 +238,17 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
       if (!mounted || token != _token) return;
       _fail(e is ZzException ? e.message : '这条视频放不出来，换一条吧');
     }
+  }
+
+  /// 上一集 / 下一集：只在同一个视频的分集之间走
+  void _prevPart() {
+    if (_partIndex <= 0) return;
+    _playAt(_index, partIndex: _partIndex - 1);
+  }
+
+  void _nextPart() {
+    if (_partIndex + 1 >= _parts.length) return;
+    _playAt(_index, partIndex: _partIndex + 1);
   }
 
   Future<void> _loadSegments(int token, String bvid, int cid) async {
@@ -233,6 +291,11 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
       return;
     }
     if (widget.videos.isEmpty) return;
+    // 有下一集就接着放下一集，整部放完才换列表里的下一条
+    if (_partIndex + 1 < _parts.length) {
+      _playAt(_index, partIndex: _partIndex + 1);
+      return;
+    }
     _playAt((_index + 1) % widget.videos.length);
   }
 
@@ -344,6 +407,7 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
 
   @override
   Widget build(BuildContext context) {
+    final padding = MediaQuery.paddingOf(context);
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
@@ -355,6 +419,20 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
               child: _buildVideo(),
             ),
           ),
+          // 片名常驻左上角：控制条藏起来也一直能看到在放什么
+          if (!_ended)
+            Positioned(
+              top: padding.top + 10,
+              left: padding.left + 16,
+              child: IgnorePointer(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width * 0.62,
+                  ),
+                  child: _buildTitle(),
+                ),
+              ),
+            ),
           if (!_ended)
             Positioned.fill(
               child: IgnorePointer(
@@ -369,6 +447,41 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
           if (_ended) Positioned.fill(child: _buildEnded(context)),
         ],
       ),
+    );
+  }
+
+  Widget _buildTitle() {
+    const titleStyle = TextStyle(
+      color: Colors.white,
+      fontSize: 17,
+      fontWeight: FontWeight.w600,
+      shadows: [Shadow(blurRadius: 8, color: Colors.black87)],
+    );
+    final partLabel = _partLabel;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          _title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: titleStyle,
+        ),
+        if (partLabel != null) ...[
+          const SizedBox(height: 2),
+          Text(
+            partLabel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: titleStyle.copyWith(
+              fontSize: 12,
+              fontWeight: FontWeight.w400,
+              color: Colors.white70,
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -404,7 +517,8 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           OutlinedButton(
-                            onPressed: () => _playAt(_index),
+                            onPressed: () =>
+                                _playAt(_index, partIndex: _partIndex),
                             child: const Text('重试'),
                           ),
                           const SizedBox(width: 12),
@@ -459,33 +573,38 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
         ),
         Positioned(
           top: padding.top + 4,
-          left: padding.left + 8,
-          child: TextButton.icon(
-            onPressed: Get.back,
-            style: TextButton.styleFrom(
-              foregroundColor: Colors.white,
-              backgroundColor: Colors.black38,
-            ),
-            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
-            label: const Text('退出'),
-          ),
-        ),
-        Positioned(
-          top: padding.top + 10,
-          right: padding.right + 16,
-          child: ValueListenableBuilder<Duration>(
-            valueListenable: _watched,
-            builder: (context, _, _) => Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.black45,
-                borderRadius: BorderRadius.circular(20),
+          right: padding.right + 8,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextButton.icon(
+                onPressed: Get.back,
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  backgroundColor: Colors.black38,
+                ),
+                icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
+                label: const Text('退出'),
               ),
-              child: Text(
-                '还能看 ${DurationUtils.formatDuration(_remaining.inSeconds)}',
-                style: textStyle.copyWith(fontSize: 14),
+              const SizedBox(width: 10),
+              ValueListenableBuilder<Duration>(
+                valueListenable: _watched,
+                builder: (context, _, _) => Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black45,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    '还能看 ${DurationUtils.formatDuration(_remaining.inSeconds)}',
+                    style: textStyle.copyWith(fontSize: 14),
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
         ),
         Center(
@@ -504,6 +623,30 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
             ),
           ),
         ),
+        // 有分集时，左下角给上一集/下一集
+        if (_hasParts)
+          Positioned(
+            left: padding.left + 8,
+            bottom: padding.bottom + 46,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _partButton(
+                  icon: Icons.skip_previous_rounded,
+                  label: '上一集',
+                  enabled: _partIndex > 0,
+                  onTap: _prevPart,
+                ),
+                const SizedBox(width: 8),
+                _partButton(
+                  icon: Icons.skip_next_rounded,
+                  label: '下一集',
+                  enabled: _partIndex + 1 < _parts.length,
+                  onTap: _nextPart,
+                ),
+              ],
+            ),
+          ),
         Positioned(
           left: padding.left + 8,
           right: padding.right + 8,
@@ -581,6 +724,26 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
           ),
         ),
       ],
+    );
+  }
+
+  Widget _partButton({
+    required IconData icon,
+    required String label,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    return TextButton.icon(
+      onPressed: enabled ? onTap : null,
+      style: TextButton.styleFrom(
+        foregroundColor: Colors.white,
+        disabledForegroundColor: Colors.white24,
+        backgroundColor: Colors.black38,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        textStyle: const TextStyle(fontSize: 13),
+      ),
+      icon: Icon(icon, size: 20),
+      label: Text(label),
     );
   }
 

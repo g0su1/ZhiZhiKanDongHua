@@ -222,6 +222,32 @@ class ZzSource {
   final int cid;
 }
 
+/// 一集（B 站的分 P）：同一个 bvid 下按 cid 区分
+class ZzPart {
+  const ZzPart({
+    required this.cid,
+    required this.index,
+    required this.title,
+    required this.duration,
+  });
+
+  final int cid;
+
+  /// 第几集，从 1 开始
+  final int index;
+
+  /// 分 P 标题，可能是「第1集」这种，也可能为空
+  final String title;
+
+  final Duration duration;
+
+  /// 界面上怎么称呼这一集
+  String get label {
+    if (title.isNotEmpty) return title;
+    return '第 $index 集';
+  }
+}
+
 // ─── 空降助手（B 站空降助手 / BilibiliSponsorBlock）─────────────
 
 /// 默认要跳的片段类型

@@ -302,7 +302,7 @@ class _ZzMinePageState extends State<ZzMinePage>
       builder: (context) => AlertDialog(
         title: const Text('关于'),
         content: const Text(
-          '知知要看动画片  v0.1.1\n\n'
+          '知知要看动画片  v0.1.2\n\n'
           '给小朋友看动画片用的小工具：先定好看多久、看什么，'
           '到时间就停下来休息一下。\n\n'
           '空降助手可以换成自建服务器，在「我的 → 播放」里改地址。\n\n'
@@ -540,7 +540,7 @@ class _ZzMinePageState extends State<ZzMinePage>
                 _Row(
                   icon: Icons.info_outline_rounded,
                   title: '关于',
-                  trailing: 'v0.1.1',
+                  trailing: 'v0.1.2',
                   onTap: _showAbout,
                 ),
               ],

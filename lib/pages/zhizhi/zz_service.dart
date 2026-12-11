@@ -1,4 +1,6 @@
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/http/api.dart';
+import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/search.dart';
 import 'package:PiliPlus/http/sponsor_block.dart';
 import 'package:PiliPlus/http/video.dart';
@@ -22,7 +24,10 @@ abstract final class ZzService {
 
   static final Map<String, ZzSource> _sourceCache = {};
 
-  static void clearCache() => _sourceCache.clear();
+  static void clearCache() {
+    _sourceCache.clear();
+    _partCache.clear();
+  }
 
   /// 本次启动后已经推荐给用户的视频
   ///
@@ -264,20 +269,63 @@ abstract final class ZzService {
     }
   }
 
+  /// 分集（分 P）列表，按集数从小到大
+  ///
+  /// 单 P 视频会返回只有一条的列表，也可能拿不到（网络抖动）——
+  /// 拿不到就当单集播，不能因为分集信息失败连正片都不放。
+  static final Map<String, List<ZzPart>> _partCache = {};
+
+  static Future<List<ZzPart>> fetchParts(String bvid) async {
+    final cached = _partCache[bvid];
+    if (cached != null) return cached;
+    final res = await Request().get(
+      Api.ab2c,
+      queryParameters: {'bvid': bvid},
+    );
+    final parts = <ZzPart>[];
+    final data = res.data is Map ? res.data['data'] : null;
+    if (res.data is Map && res.data['code'] == 0 && data is List) {
+      for (var i = 0; i < data.length; i++) {
+        final item = data[i];
+        if (item is! Map) continue;
+        final cid = item['cid'];
+        if (cid is! int) continue;
+        parts.add(
+          ZzPart(
+            cid: cid,
+            index: i + 1,
+            title: (item['part'] as String?)?.trim() ?? '',
+            duration: Duration(
+              seconds: (item['duration'] as num?)?.toInt() ?? 0,
+            ),
+          ),
+        );
+      }
+    }
+    _partCache[bvid] = parts;
+    return parts;
+  }
+
   /// 取某个视频的可播放地址（附带 cid，投屏要用）
-  static Future<ZzSource> resolve(String bvid) {
-    final cached = _sourceCache[bvid];
+  ///
+  /// [cid] 指定分 P；不传就是第一 P。分集播放时每集都要单独取流。
+  static Future<ZzSource> resolve(String bvid, {int? cid}) {
+    final key = cid == null ? bvid : '$bvid#$cid';
+    final cached = _sourceCache[key];
     if (cached != null) return Future.value(cached);
-    return _doResolve(bvid).then((source) {
-      _sourceCache[bvid] = source;
+    return _doResolve(bvid, cid).then((source) {
+      _sourceCache[key] = source;
       return source;
     });
   }
 
-  static Future<ZzSource> _doResolve(String bvid) async {
-    final page = await SearchHttp.ab2cWithDimension(bvid: bvid);
-    final cid = page?.cid;
-    if (cid == null) {
+  static Future<ZzSource> _doResolve(String bvid, int? cid) async {
+    var target = cid;
+    if (target == null) {
+      final page = await SearchHttp.ab2cWithDimension(bvid: bvid);
+      target = page?.cid;
+    }
+    if (target == null) {
       throw ZzException('拿不到这个视频的信息');
     }
     // 1080P 优先，拿不到就降档，尽量别让小朋友卡在“放不出来”
@@ -285,14 +333,14 @@ abstract final class ZzService {
     for (final (qn, tryLook) in const [(80, true), (64, false), (32, false)]) {
       final res = await VideoHttp.videoUrl(
         bvid: bvid,
-        cid: cid,
+        cid: target,
         qn: qn,
         tryLook: tryLook,
         videoType: VideoType.ugc,
       );
       switch (res) {
         case Success(:final response):
-          final source = _pickSource(response, cid);
+          final source = _pickSource(response, target);
           if (source != null) return source;
         case Error(:final errMsg):
           lastErr = errMsg;
