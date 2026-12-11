@@ -4,7 +4,6 @@ import 'package:PiliPlus/common/widgets/flutter/pop_scope.dart';
 import 'package:PiliPlus/pages/main/controller.dart';
 import 'package:PiliPlus/pages/zhizhi/zz_pin.dart';
 import 'package:PiliPlus/pages/zhizhi/zz_service.dart';
-import 'package:PiliPlus/pages/zhizhi/zz_settings.dart';
 import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:get/get.dart';
@@ -21,6 +20,9 @@ class MainApp extends StatefulWidget {
 class _MainAppState extends PopScopeState<MainApp> {
   final _mainController = Get.put(MainController());
 
+  /// 启动时先锁住，密码对了才进主界面
+  bool _unlocked = false;
+
   @override
   bool get initCanPop => false;
 
@@ -34,35 +36,29 @@ class _MainAppState extends PopScopeState<MainApp> {
   void onPopInvokedWithResult(bool didPop, Object? result) {
     // 不在首页就先回首页，在首页再按一次才退出
     if (_mainController.selectedIndex.value != 0) {
-      _lockMine();
       _mainController.setIndex(0);
     } else if (Platform.isAndroid) {
       AndroidHelper.back();
     }
   }
 
-  /// 离开「我的」就重新锁上，免得小朋友接着点进去
-  void _lockMine() => ZzLock.unlocked = false;
-
-  Future<void> _onDestinationSelected(int index) async {
-    final current = _mainController.selectedIndex.value;
-    if (index == current) return;
-    if (index != 0 && !ZzLock.unlocked) {
-      // 进「我的」要过密码，取消了就留在当前页
-      ZzSettings.ensureLoaded();
-      final ok = await showPinDialog(context);
-      if (ok != true) return;
-      ZzLock.unlocked = true;
-      // 进来顺手测一下空降助手服务器，家长一眼能看到通不通
-      ZzService.refreshBlockServerStatus();
-    } else if (index == 0) {
-      _lockMine();
-    }
+  void _onDestinationSelected(int index) {
+    if (index == _mainController.selectedIndex.value) return;
+    // 进「我的」顺手测一下空降助手服务器，家长一眼能看到通不通
+    if (index != 0) ZzService.refreshBlockServerStatus();
     _mainController.setIndex(index);
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!_unlocked) {
+      return ZzLockScreen(
+        onUnlocked: () {
+          if (!mounted) return;
+          setState(() => _unlocked = true);
+        },
+      );
+    }
     final pages = _mainController.navigationBars.map((e) => e.page).toList();
     return Obx(
       () => Material(
