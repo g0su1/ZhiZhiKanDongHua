@@ -1,0 +1,267 @@
+import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/http/search.dart';
+import 'package:PiliPlus/http/sponsor_block.dart';
+import 'package:PiliPlus/http/video.dart';
+import 'package:PiliPlus/models/common/search/search_type.dart';
+import 'package:PiliPlus/models/common/video/video_type.dart';
+import 'package:PiliPlus/models/search/result.dart';
+import 'package:PiliPlus/models/video/play/url.dart';
+import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
+import 'package:PiliPlus/pages/zhizhi/zz_data.dart';
+import 'package:PiliPlus/pages/zhizhi/zz_settings.dart';
+import 'package:PiliPlus/utils/video_utils.dart';
+
+/// 搜索 + 取流。只做「给小朋友放得出来」这一件事，其余能力一律不接。
+abstract final class ZzService {
+  /// 最高按 1080P 取，低码率机器也扛得住
+  static const int _maxQn = 80;
+
+  static const int _avcCodecId = 7;
+
+  static final Map<String, ZzSource> _sourceCache = {};
+
+  static void clearCache() => _sourceCache.clear();
+
+  /// 本次启动后已经推荐给用户的视频
+  ///
+  /// 需求：同一个 app 进程里连点「换一批」不能推重复的；
+  /// 关掉 app 再打开允许重复 —— 所以这里刻意只放内存、不落盘。
+  static final Set<String> _shown = <String>{};
+
+  static bool isShown(String bvid) => _shown.contains(bvid);
+
+  static void markShown(Iterable<String> bvids) => _shown.addAll(bvids);
+
+  /// 太短的片段（片花/预告/广告）直接不要
+  static const Duration _minDuration = Duration(seconds: 60);
+
+  /// 默认排序：空串 = 不带 order 参数 = B 站「综合」排序（按相关度）
+  ///
+  /// 之前用的 click（按播放量）是列表跑偏的主因：真人带娃视频动辄上百万播放，
+  /// 会把二十几万播放的正片剪辑全压下去，和 B 站 App 看到的完全不一样。
+  static const String orderDefault = '';
+
+  /// 「换一批」时轮换的排序方式：综合 / 播放量 / 最新
+  static const List<String> orders = [orderDefault, 'click', 'pubdate'];
+
+  /// 搜索一页结果，并做两件事：
+  /// 1. 只留下和 [mustMatch] 真相关的结果（搜迪迦就不会把别的奥特曼全塞进来）
+  /// 2. 剔除不适合小朋友看的内容（规则见「我的 → 内容过滤」）
+  ///
+  /// [keyword] 是实际请求词（建议带上儿童向标签），[mustMatch] 是判定相关性的名字。
+  /// [page] 从 1 开始，下滑加载更多时递增。
+  static Future<List<ZzVideoItem>> searchVideos(
+    String keyword, {
+    String? mustMatch,
+    int page = 1,
+    String order = orderDefault,
+  }) async {
+    final name = (mustMatch == null || mustMatch.isEmpty) ? keyword : mustMatch;
+
+    final collected = <ZzVideoItem>[];
+    void take(List<ZzVideoItem> raw) {
+      final seen = collected.map((e) => e.bvid).toSet();
+      collected.addAll(_clean(raw).where((e) => seen.add(e.bvid)));
+    }
+
+    take(await _rawSearch(keyword, page: page, order: order));
+
+    // 第一页加了儿童标签后「相关的结果」太少，就退回原词再搜一轮补充
+    // （这里看的是相关条数，不是总条数：宁可少，也不能拿别的动画片凑数）
+    if (page == 1 && _countRelated(collected, name) < 6 && keyword != name) {
+      try {
+        take(await _rawSearch(name, page: page, order: order));
+      } catch (_) {
+        // 第二轮失败就用第一轮的结果，别把已经拿到的东西也弄丢
+      }
+    }
+
+    return _relateFirst(collected, name);
+  }
+
+  static Future<List<ZzVideoItem>> _rawSearch(
+    String keyword, {
+    int page = 1,
+    String order = 'click',
+  }) async {
+    final res = await SearchHttp.searchByType<SearchVideoData>(
+      searchType: SearchType.video,
+      keyword: keyword,
+      page: page,
+      // click = 按播放量排序，也就是热度；换一批时轮换成 pubdate / scores
+      order: order,
+      onSuccess: (_) {},
+    );
+    switch (res) {
+      case Success(:final response):
+        final list = response.list;
+        if (list == null || list.isEmpty) return const [];
+        return list
+            .map(ZzVideoItem.fromSearch)
+            .whereType<ZzVideoItem>()
+            .toList();
+      case Error(:final errMsg):
+        throw ZzException(errMsg ?? '搜索失败，请重试');
+      case Loading():
+        throw ZzException('搜索失败，请重试');
+    }
+  }
+
+  /// 剔除太短的片段和不该给小朋友看的内容（规则见「我的 → 内容过滤」）
+  static List<ZzVideoItem> _clean(List<ZzVideoItem> list) {
+    final level = ZzSettings.filterLevel.value;
+    final blocks = ZzSettings.blockWords;
+    final allows = ZzSettings.allowWords;
+    return list
+        // duration 拿不到时先留着，别因为解析不出来就全筛没
+        .where((e) => e.duration <= 0 || e.duration >= _minDuration.inSeconds)
+        .where(
+          (e) => !zzShouldBlock(
+            e,
+            level: level,
+            blockWords: blocks,
+            allowWords: allows,
+          ),
+        )
+        .toList();
+  }
+
+  static int _countRelated(List<ZzVideoItem> list, String name) =>
+      list.where((e) => zzIsRelated(e, name)).length;
+
+  /// 和名字相关的排在前面，不相关的只用来兜底，不顶掉正主
+  ///
+  /// 组内尽量保持 B 站「综合」返回的顺序（那套排序已经很准），
+  /// 只把「有明显正片特征」的往前挪、把「既短又不像正片」的沉底，
+  /// 这样又贴近 App 的结果，又不会被片花占住前排。
+  static List<ZzVideoItem> _relateFirst(List<ZzVideoItem> list, String name) {
+    final related = <ZzVideoItem>[];
+    final others = <ZzVideoItem>[];
+    for (final item in list) {
+      (zzIsRelated(item, name) ? related : others).add(item);
+    }
+    return [..._rankWithinGroup(related), ..._rankWithinGroup(others)];
+  }
+
+  /// 组内排序：正片信号多的在前，同分时保持原顺序（稳定）
+  static List<ZzVideoItem> _rankWithinGroup(List<ZzVideoItem> group) {
+    if (group.length < 2) return group;
+    final indexed = group.asMap().entries.toList();
+    indexed.sort((a, b) {
+      final byWeight = _weight(b.value).compareTo(_weight(a.value));
+      if (byWeight != 0) return byWeight;
+      // 同权按原始下标，保证可预期（List.sort 不保证稳定）
+      return a.key.compareTo(b.key);
+    });
+    return indexed.map((e) => e.value).toList();
+  }
+
+  /// 越像正片分越高；只是用来在同组内微调，不改分组
+  static int _weight(ZzVideoItem item) {
+    var score = item.positiveHits * 10;
+    // 3 分钟以上更像正片/合集，1 分钟出头多半是片段
+    if (item.duration >= 180) score += 3;
+    if (item.duration >= 600) score += 3;
+    return score;
+  }
+
+  /// 向空降助手拉取这个视频要跳过的片段（片头/片尾/广告）
+  ///
+  /// 公益服务器偶尔不通是常态，拿不到就当没有，不能影响播放。
+  static Future<List<ZzSkipSegment>> fetchSkipSegments({
+    required String bvid,
+    required int cid,
+  }) async {
+    try {
+      final res = await SponsorBlock.getSkipSegments(bvid: bvid, cid: cid);
+      if (res is! Success<List<SegmentItemModel>>) return const [];
+      final enabled = ZzSettings.skipCategories.toSet();
+      return res.response
+          .where((e) => enabled.contains(e.category))
+          .where((e) => e.segment.length == 2)
+          .where((e) => e.segment[1] - e.segment[0] >= 1000)
+          .map(
+            (e) => ZzSkipSegment(
+              start: e.segment[0],
+              end: e.segment[1],
+              category: e.category,
+            ),
+          )
+          .toList()
+        ..sort((a, b) => a.start.compareTo(b.start));
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// 取某个视频的可播放地址（附带 cid，投屏要用）
+  static Future<ZzSource> resolve(String bvid) {
+    final cached = _sourceCache[bvid];
+    if (cached != null) return Future.value(cached);
+    return _doResolve(bvid).then((source) {
+      _sourceCache[bvid] = source;
+      return source;
+    });
+  }
+
+  static Future<ZzSource> _doResolve(String bvid) async {
+    final page = await SearchHttp.ab2cWithDimension(bvid: bvid);
+    final cid = page?.cid;
+    if (cid == null) {
+      throw ZzException('拿不到这个视频的信息');
+    }
+    // 1080P 优先，拿不到就降档，尽量别让小朋友卡在“放不出来”
+    String? lastErr;
+    for (final (qn, tryLook) in const [(80, true), (64, false), (32, false)]) {
+      final res = await VideoHttp.videoUrl(
+        bvid: bvid,
+        cid: cid,
+        qn: qn,
+        tryLook: tryLook,
+        videoType: VideoType.ugc,
+      );
+      switch (res) {
+        case Success(:final response):
+          final source = _pickSource(response, cid);
+          if (source != null) return source;
+        case Error(:final errMsg):
+          lastErr = errMsg;
+        case Loading():
+          break;
+      }
+    }
+    throw ZzException(lastErr ?? '这个视频没有可播放的地址');
+  }
+
+  static ZzSource? _pickSource(PlayUrlModel data, int cid) {
+    final dash = data.dash;
+    final videos = dash?.video;
+    if (videos != null && videos.isNotEmpty) {
+      final candidates = videos.where((e) => e.quality.code <= _maxQn);
+      final pool = candidates.isEmpty ? videos.toList() : candidates.toList();
+      final avc = pool.where((e) => e.codecid == _avcCodecId).toList();
+      final video = (avc.isEmpty ? pool : avc).reduce(
+        (a, b) => a.quality.code >= b.quality.code ? a : b,
+      );
+      final audios = dash?.audio;
+      final audio = (audios == null || audios.isEmpty)
+          ? null
+          : audios.reduce((a, b) => a.id >= b.id ? a : b);
+      return ZzSource(
+        video: VideoUtils.getCdnUrl(video.playUrls),
+        audio: audio == null
+            ? null
+            : VideoUtils.getCdnUrl(audio.playUrls, isAudio: true),
+        cid: cid,
+      );
+    }
+    final durl = data.durl;
+    if (durl != null && durl.isNotEmpty) {
+      return ZzSource(
+        video: VideoUtils.getCdnUrl(durl.first.playUrls),
+        cid: cid,
+      );
+    }
+    return null;
+  }
+}

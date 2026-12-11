@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">知知要看动画片</string>
+    <string name="search">搜索</string>
+    <string name="offline_video">离线视频</string>
+</resources>
