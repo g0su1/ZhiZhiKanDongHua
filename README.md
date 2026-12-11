@@ -7,7 +7,7 @@
 | 项 | 值 |
 |---|---|
 | 包名 | `com.zhizhi.donghua` |
-| 版本 | `0.1.0`（versionCode 1） |
+| 版本 | `0.1.1`（versionCode 2） |
 | 架构 | `arm64-v8a` only |
 | 应用名 | 知知要看动画片 |
 
@@ -18,7 +18,15 @@
 1. 打开 Komi Store，搜索仓库 `g0su1/ZhiZhiKanDongHua`（或直接粘贴仓库链接）
 2. 详情页会列出 Release 里的 APK，点安装
 
-也可以直接下 Release 里的 `ZhiZhiKanDongHua-0.1.0-arm64-v8a.apk` 侧载。仅支持 64 位 ARM 设备（Android 6.0+）。
+也可以直接下 Release 里的 `ZhiZhiKanDongHua-0.1.1-arm64-v8a.apk` 侧载。仅支持 64 位 ARM 设备（Android 6.0+）。
+
+## 打开 App 要密码
+
+启动先过一道 6 位数字门，输对了才进播放页，底栏和播放页都渲染不出来。
+
+- 默认密码 `123456`，本地保存（Hive），不是安全功能，只防小朋友自己开 App 看
+- 「我的 → 其他 → 修改密码」改密码：**先验证原密码**，再填两遍新密码（不能和原密码相同）
+- 忘记密码：清除应用数据，密码恢复成 `123456`
 
 ## 播放流程（首页 = 播放页）
 
@@ -48,8 +56,10 @@
 
 - 默认观看时长、观看时长选项、内容选项（增删改，立刻同步到播放页）
 - 内容过滤：过滤强度 / 屏蔽词 / 放行词
-- 播放：空降助手开关、跳过的片段类型
-- 清理临时文件、关于
+- 播放：空降助手开关、**服务器地址（可填自建服务的 ip:端口）**、服务器状态、跳过的片段类型
+  - 改地址时先做连通性检查：正常才保存；连不上就留在对话框里，直接重试或换地址
+  - 「服务器状态」行显示 正常 / 异常（带原因），点一下重新检测，进「我的」时也会自动测一次
+- 修改密码（先验原密码）、清理临时文件、关于
 
 ## 构建
 
@@ -88,13 +98,14 @@ flutter build apk --release --target-platform android-arm64
 ```
 lib/pages/zhizhi/
 ├── zz_data.dart        时长 / 内容 / 奥特曼常量，过滤规则，视频条目与播放源模型
+├── zz_pin.dart         启动密码门（6 位数字）与改密码对话框
 ├── zz_settings.dart    可配置项（Hive 持久化 + RxList 实时同步）
-├── zz_service.dart     搜索（综合排序、分页/换一批、会话内去重）与取流（qn 80→64→32 降级）
+├── zz_service.dart     搜索（综合排序、分页/换一批、会话内去重）、取流（qn 80→64→32 降级）、空降服务器探活
 ├── zz_home_page.dart   竖屏向导：时长 → 内容 →（奥特曼）→ 结果列表
 ├── zz_player_page.dart 横屏全屏播放：计时、自动下一条、空降跳过、到点停止、确认退出
 └── zz_mine_page.dart   游客模式的极简设置页
 
-lib/pages/main/                         底栏只剩「播放」「我的」（高度 51），默认播放页
+lib/pages/main/                         启动密码门 + 底栏只剩「播放」「我的」（高度 51），默认播放页
 lib/models/common/nav_bar_config.dart   首页 label 改为「播放」
 lib/models/search/result.dart           搜索条目补充 typeid / tname（分区过滤用）
 ```
