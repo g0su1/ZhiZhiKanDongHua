@@ -1,8 +1,6 @@
-gradle-wrapper.jar
+# gradle wrapper 入库，clone 后可直接构建
 /.gradle
 /captures/
-/gradlew
-/gradlew.bat
 /local.properties
 GeneratedPluginRegistrant.java
 
