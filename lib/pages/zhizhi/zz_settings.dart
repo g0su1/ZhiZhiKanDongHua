@@ -18,6 +18,11 @@ abstract final class ZzSettings {
   /// 空降助手服务器地址：沿用内核原本的键，改完立刻对请求生效
   static const String blockServerKey = SettingBoxKey.blockServer;
 
+  /// 进「我的」用的 6 位数字密码（弱保护，明文存本地）
+  static const String pinKey = 'zzPin';
+
+  static const String defaultPin = '123456';
+
   /// 官方公益服务器，用来做「重置」
   static const String defaultBlockServer = HttpString.sponsorBlockBaseUrl;
 
@@ -54,6 +59,9 @@ abstract final class ZzSettings {
 
   /// 空降助手服务器（可以是官方域名，也可以是自建服务的 ip:端口）
   static final RxString blockServer = RxString(defaultBlockServer);
+
+  /// 进「我的」的密码
+  static final RxString pin = RxString(defaultPin);
 
   static void ensureLoaded() {
     if (_loaded) return;
@@ -108,6 +116,21 @@ abstract final class ZzSettings {
         AccountManager.blockServer = server;
       }
     }
+    final savedPin = GStorage.setting.get(pinKey);
+    if (savedPin is String && _pinPattern.hasMatch(savedPin)) {
+      pin.value = savedPin;
+    }
+  }
+
+  static final RegExp _pinPattern = RegExp(r'^\d{6}$');
+
+  static bool verifyPin(String input) => input.trim() == pin.value;
+
+  static Future<void> setPin(String value) async {
+    final next = value.trim();
+    if (!_pinPattern.hasMatch(next)) return;
+    pin.value = next;
+    await GStorage.setting.put(pinKey, next);
   }
 
   /// 把用户输入整理成能直接发请求的地址；整理不出来返回 null

@@ -11,6 +11,7 @@ import 'package:PiliPlus/pages/zhizhi/zz_data.dart';
 import 'package:PiliPlus/pages/zhizhi/zz_settings.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:dio/dio.dart';
+import 'package:get/get.dart';
 
 /// 搜索 + 取流。只做「给小朋友放得出来」这一件事，其余能力一律不接。
 abstract final class ZzService {
@@ -179,6 +180,26 @@ abstract final class ZzService {
       headers: const {'accept': 'text/plain, application/json'},
     ),
   );
+
+  /// 上一次探测的结果：null = 还没测过
+  ///
+  /// 放在这里而不是页面里，是因为页面在 IndexedStack 里开机就会建好，
+  /// 不想在启动时白跑一次网络请求 —— 进「我的」时再测。
+  static final Rx<({bool ok, String message})?> blockServerStatus = Rx(null);
+
+  static final RxBool blockServerChecking = false.obs;
+
+  static Future<void> refreshBlockServerStatus() async {
+    if (blockServerChecking.value) return;
+    blockServerChecking.value = true;
+    try {
+      blockServerStatus.value = await probeBlockServer(
+        ZzSettings.blockServer.value,
+      );
+    } finally {
+      blockServerChecking.value = false;
+    }
+  }
 
   /// 检查空降助手服务器是否可用（和真正取片段用的是同一个接口）
   static Future<({bool ok, String message})> probeBlockServer(

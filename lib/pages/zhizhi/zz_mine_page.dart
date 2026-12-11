@@ -1,8 +1,10 @@
 import 'package:PiliPlus/pages/zhizhi/zz_data.dart';
+import 'package:PiliPlus/pages/zhizhi/zz_pin.dart';
 import 'package:PiliPlus/pages/zhizhi/zz_service.dart';
 import 'package:PiliPlus/pages/zhizhi/zz_settings.dart';
 import 'package:PiliPlus/utils/cache_manager.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 我的：游客模式 + 基础设置。没有登录、历史、订阅、缓存视频。
@@ -20,32 +22,14 @@ class _ZzMinePageState extends State<ZzMinePage>
 
   String _cacheSize = '计算中…';
 
-  /// 空降助手服务器状态：null = 还没测出结果
-  bool? _serverOk;
-  bool _checkingServer = false;
-
-  /// 上一次探测的附加说明（超时 / 404 之类）
-  String _serverHint = '';
-
   @override
   void initState() {
     super.initState();
     ZzSettings.ensureLoaded();
     _loadCacheSize();
-    _checkServer();
   }
 
-  Future<void> _checkServer() async {
-    if (_checkingServer) return;
-    setState(() => _checkingServer = true);
-    final res = await ZzService.probeBlockServer(ZzSettings.blockServer.value);
-    if (!mounted) return;
-    setState(() {
-      _checkingServer = false;
-      _serverOk = res.ok;
-      _serverHint = res.message;
-    });
-  }
+  Future<void> _checkServer() => ZzService.refreshBlockServerStatus();
 
   Future<void> _editServer() async {
     final res = await showDialog<({String server, String message})>(
@@ -53,11 +37,7 @@ class _ZzMinePageState extends State<ZzMinePage>
       builder: (context) => _ServerDialog(initial: ZzSettings.blockServer.value),
     );
     if (res == null) return;
-    if (!mounted) return;
-    setState(() {
-      _serverOk = true;
-      _serverHint = res.message;
-    });
+    ZzService.blockServerStatus.value = (ok: true, message: res.message);
     SmartDialog.showToast('已保存，${res.message}');
   }
 
@@ -284,6 +264,14 @@ class _ZzMinePageState extends State<ZzMinePage>
     setState(() {});
   }
 
+  Future<void> _editPin() async {
+    final res = await showChangePinDialog(context);
+    if (res == null) return;
+    await ZzSettings.setPin(res);
+    if (!mounted) return;
+    SmartDialog.showToast('密码已修改，下次进「我的」用新密码');
+  }
+
   Future<void> _clearCache() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -318,6 +306,7 @@ class _ZzMinePageState extends State<ZzMinePage>
           '给小朋友看动画片用的小工具：先定好看多久、看什么，'
           '到时间就停下来休息一下。\n\n'
           '空降助手可以换成自建服务器，在「我的 → 播放」里改地址。\n\n'
+          '进「我的」要输 6 位密码，默认 123456，可在「修改密码」里改。\n\n'
           '视频内容来自哔哩哔哩，本应用不存储任何视频。',
         ),
         actions: [
@@ -491,13 +480,15 @@ class _ZzMinePageState extends State<ZzMinePage>
                   indent: 56,
                   color: theme.colorScheme.outlineVariant,
                 ),
-                _StatusRow(
-                  icon: Icons.monitor_heart_outlined,
-                  title: '服务器状态',
-                  checking: _checkingServer,
-                  ok: _serverOk,
-                  hint: _serverHint,
-                  onTap: _checkServer,
+                Obx(
+                  () => _StatusRow(
+                    icon: Icons.monitor_heart_outlined,
+                    title: '服务器状态',
+                    checking: ZzService.blockServerChecking.value,
+                    ok: ZzService.blockServerStatus.value?.ok,
+                    hint: ZzService.blockServerStatus.value?.message,
+                    onTap: _checkServer,
+                  ),
                 ),
                 Divider(
                   height: 1,
@@ -524,6 +515,17 @@ class _ZzMinePageState extends State<ZzMinePage>
             const SizedBox(height: 8),
             _Card(
               children: [
+                _Row(
+                  icon: Icons.password_rounded,
+                  title: '修改密码',
+                  trailing: '6 位数字',
+                  onTap: _editPin,
+                ),
+                Divider(
+                  height: 1,
+                  indent: 56,
+                  color: theme.colorScheme.outlineVariant,
+                ),
                 _Row(
                   icon: Icons.cleaning_services_outlined,
                   title: '清理临时文件',
