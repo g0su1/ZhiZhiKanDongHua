@@ -10,6 +10,7 @@ import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
 import 'package:PiliPlus/pages/zhizhi/zz_data.dart';
 import 'package:PiliPlus/pages/zhizhi/zz_settings.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
+import 'package:dio/dio.dart';
 
 /// 搜索 + 取流。只做「给小朋友放得出来」这一件事，其余能力一律不接。
 abstract final class ZzService {
@@ -163,6 +164,54 @@ abstract final class ZzService {
     if (item.duration >= 180) score += 3;
     if (item.duration >= 600) score += 3;
     return score;
+  }
+
+  /// 单独建一个 Dio 探活，不走内核那个：
+  /// 那边带着 B 站 cookie，还挂了重试拦截器 —— cookie 不该发给用户自己填的地址，
+  /// 失败也不该等三轮重试才给结果。
+  static final Dio _probeDio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 6),
+      sendTimeout: const Duration(seconds: 6),
+      receiveTimeout: const Duration(seconds: 6),
+      responseType: ResponseType.plain,
+      validateStatus: (_) => true,
+      headers: const {'accept': 'text/plain, application/json'},
+    ),
+  );
+
+  /// 检查空降助手服务器是否可用（和真正取片段用的是同一个接口）
+  static Future<({bool ok, String message})> probeBlockServer(
+    String base,
+  ) async {
+    final url = '${base.replaceAll(RegExp(r'/+$'), '')}/api/status/uptime';
+    final watch = Stopwatch()..start();
+    try {
+      final res = await _probeDio.get<String>(url);
+      watch.stop();
+      final code = res.statusCode ?? -1;
+      final body = (res.data ?? '').trim();
+      if (code == 200) {
+        // 正常返回是一串数字（服务器已运行秒数）
+        if (RegExp(r'^\d+(\.\d+)?$').hasMatch(body)) {
+          return (ok: true, message: '连接正常 · ${watch.elapsedMilliseconds}ms');
+        }
+        return (ok: false, message: '连上了，但返回的不是空降助手数据');
+      }
+      if (code == 404) {
+        return (ok: false, message: '连上了，但这里没有空降助手接口');
+      }
+      return (ok: false, message: '服务器返回 $code，重试或换个地址');
+    } on DioException catch (e) {
+      watch.stop();
+      final timeout =
+          e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.sendTimeout ||
+          e.type == DioExceptionType.receiveTimeout;
+      return (ok: false, message: timeout ? '连接超时，检查 ip 和端口' : '连不上这个地址，检查 ip 和端口');
+    } catch (_) {
+      return (ok: false, message: '连不上这个地址，检查 ip 和端口');
+    }
   }
 
   /// 向空降助手拉取这个视频要跳过的片段（片头/片尾/广告）

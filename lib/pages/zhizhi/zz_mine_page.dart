@@ -1,4 +1,5 @@
 import 'package:PiliPlus/pages/zhizhi/zz_data.dart';
+import 'package:PiliPlus/pages/zhizhi/zz_service.dart';
 import 'package:PiliPlus/pages/zhizhi/zz_settings.dart';
 import 'package:PiliPlus/utils/cache_manager.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -19,11 +20,45 @@ class _ZzMinePageState extends State<ZzMinePage>
 
   String _cacheSize = '计算中…';
 
+  /// 空降助手服务器状态：null = 还没测出结果
+  bool? _serverOk;
+  bool _checkingServer = false;
+
+  /// 上一次探测的附加说明（超时 / 404 之类）
+  String _serverHint = '';
+
   @override
   void initState() {
     super.initState();
     ZzSettings.ensureLoaded();
     _loadCacheSize();
+    _checkServer();
+  }
+
+  Future<void> _checkServer() async {
+    if (_checkingServer) return;
+    setState(() => _checkingServer = true);
+    final res = await ZzService.probeBlockServer(ZzSettings.blockServer.value);
+    if (!mounted) return;
+    setState(() {
+      _checkingServer = false;
+      _serverOk = res.ok;
+      _serverHint = res.message;
+    });
+  }
+
+  Future<void> _editServer() async {
+    final res = await showDialog<({String server, String message})>(
+      context: context,
+      builder: (context) => _ServerDialog(initial: ZzSettings.blockServer.value),
+    );
+    if (res == null) return;
+    if (!mounted) return;
+    setState(() {
+      _serverOk = true;
+      _serverHint = res.message;
+    });
+    SmartDialog.showToast('已保存，${res.message}');
   }
 
   Future<void> _loadCacheSize() async {
@@ -279,9 +314,10 @@ class _ZzMinePageState extends State<ZzMinePage>
       builder: (context) => AlertDialog(
         title: const Text('关于'),
         content: const Text(
-          '知知要看动画片  v0.1.0\n\n'
+          '知知要看动画片  v0.1.1\n\n'
           '给小朋友看动画片用的小工具：先定好看多久、看什么，'
           '到时间就停下来休息一下。\n\n'
+          '空降助手可以换成自建服务器，在「我的 → 播放」里改地址。\n\n'
           '视频内容来自哔哩哔哩，本应用不存储任何视频。',
         ),
         actions: [
@@ -445,6 +481,30 @@ class _ZzMinePageState extends State<ZzMinePage>
                   color: theme.colorScheme.outlineVariant,
                 ),
                 _Row(
+                  icon: Icons.dns_outlined,
+                  title: '服务器地址',
+                  trailing: ZzSettings.blockServer.value,
+                  onTap: _editServer,
+                ),
+                Divider(
+                  height: 1,
+                  indent: 56,
+                  color: theme.colorScheme.outlineVariant,
+                ),
+                _StatusRow(
+                  icon: Icons.monitor_heart_outlined,
+                  title: '服务器状态',
+                  checking: _checkingServer,
+                  ok: _serverOk,
+                  hint: _serverHint,
+                  onTap: _checkServer,
+                ),
+                Divider(
+                  height: 1,
+                  indent: 56,
+                  color: theme.colorScheme.outlineVariant,
+                ),
+                _Row(
                   icon: Icons.playlist_remove_rounded,
                   title: '跳过的片段',
                   trailing: ZzSettings.skipCategories
@@ -478,7 +538,7 @@ class _ZzMinePageState extends State<ZzMinePage>
                 _Row(
                   icon: Icons.info_outline_rounded,
                   title: '关于',
-                  trailing: 'v0.1.0',
+                  trailing: 'v0.1.1',
                   onTap: _showAbout,
                 ),
               ],
@@ -561,6 +621,93 @@ class _Row extends StatelessWidget {
             Icon(
               Icons.chevron_right_rounded,
               size: 22,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 带颜色的状态行：正常 / 异常 / 检查中，点一下重新测
+class _StatusRow extends StatelessWidget {
+  const _StatusRow({
+    required this.icon,
+    required this.title,
+    required this.checking,
+    required this.ok,
+    required this.onTap,
+    this.hint,
+  });
+
+  final IconData icon;
+  final String title;
+  final bool checking;
+  final bool? ok;
+  final String? hint;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final (label, color) = checking
+        ? ('检查中…', theme.colorScheme.onSurfaceVariant)
+        : switch (ok) {
+            null => ('——', theme.colorScheme.onSurfaceVariant),
+            true => ('正常', theme.colorScheme.primary),
+            false => ('异常', theme.colorScheme.error),
+          };
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+        child: Row(
+          children: [
+            Icon(icon, size: 22, color: theme.colorScheme.onSurfaceVariant),
+            const SizedBox(width: 18),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: theme.textTheme.bodyLarge?.copyWith(fontSize: 17),
+                  ),
+                  // 异常时把原因也写出来，家长才知道该改地址还是重试
+                  if (!checking && ok == false && (hint ?? '').isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      hint!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (checking)
+              SizedBox(
+                width: 13,
+                height: 13,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              )
+            else
+              Text(
+                label,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            const SizedBox(width: 6),
+            Icon(
+              Icons.refresh_rounded,
+              size: 20,
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ],
@@ -759,6 +906,158 @@ class _ListEditorDialogState extends State<_ListEditorDialog> {
           child: const Text('取消'),
         ),
         FilledButton(onPressed: _save, child: const Text('保存')),
+      ],
+    );
+  }
+}
+
+/// 改空降助手服务器：先测通，通了才存，不通留在这里重试或改地址
+class _ServerDialog extends StatefulWidget {
+  const _ServerDialog({required this.initial});
+
+  final String initial;
+
+  @override
+  State<_ServerDialog> createState() => _ServerDialogState();
+}
+
+class _ServerDialogState extends State<_ServerDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial,
+  );
+
+  bool _checking = false;
+  bool? _ok;
+  String _message = '';
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_checking) return;
+    final server = ZzSettings.normalizeBlockServer(_controller.text);
+    if (server == null) {
+      setState(() {
+        _ok = false;
+        _message = '地址格式不对，比如 192.168.1.8:8080';
+      });
+      return;
+    }
+    setState(() {
+      _checking = true;
+      _ok = null;
+      _message = '正在连接服务器…';
+    });
+    final res = await ZzService.probeBlockServer(server);
+    if (!mounted) return;
+    if (!res.ok) {
+      // 连不上就不保存，留在这里让用户重试或换个地址
+      setState(() {
+        _checking = false;
+        _ok = false;
+        _message = '${res.message}，可以重试或改个地址';
+      });
+      return;
+    }
+    await ZzSettings.setBlockServer(server);
+    if (!mounted) return;
+    Navigator.of(context).pop((server: server, message: res.message));
+  }
+
+  void _reset() {
+    _controller.text = ZzSettings.defaultBlockServer;
+    setState(() {
+      _ok = null;
+      _message = '已填回官方服务器，点「检查并保存」确认';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = switch (_ok) {
+      true => theme.colorScheme.primary,
+      false => theme.colorScheme.error,
+      null => theme.colorScheme.onSurfaceVariant,
+    };
+    return AlertDialog(
+      title: const Text('空降助手服务器'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              textInputAction: TextInputAction.done,
+              enabled: !_checking,
+              decoration: const InputDecoration(
+                hintText: '192.168.1.8:8080',
+                labelText: '服务器地址',
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '填自建的空降助手服务地址，不写 http 时：ip 走 http，域名走 https。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            if (_message.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_checking)
+                    SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: color,
+                      ),
+                    )
+                  else
+                    Icon(
+                      _ok == true
+                          ? Icons.check_circle_rounded
+                          : Icons.error_outline_rounded,
+                      size: 16,
+                      color: color,
+                    ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _message,
+                      style: theme.textTheme.bodySmall?.copyWith(color: color),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _checking ? null : _reset,
+          child: const Text('重置'),
+        ),
+        TextButton(
+          onPressed: _checking ? null : () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _checking ? null : _submit,
+          child: Text(_checking ? '检查中' : '检查并保存'),
+        ),
       ],
     );
   }

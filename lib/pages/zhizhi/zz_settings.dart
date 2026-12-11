@@ -1,5 +1,8 @@
+import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/pages/zhizhi/zz_data.dart';
+import 'package:PiliPlus/utils/accounts/account_manager/account_mgr.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:get/get.dart';
 
 /// 「我的」里能改的选项，改动会立刻反映到播放页
@@ -11,6 +14,12 @@ abstract final class ZzSettings {
   static const String allowWordsKey = 'zzAllowWords';
   static const String skipSegmentsKey = 'zzSkipSegments';
   static const String skipCategoriesKey = 'zzSkipCategories';
+
+  /// 空降助手服务器地址：沿用内核原本的键，改完立刻对请求生效
+  static const String blockServerKey = SettingBoxKey.blockServer;
+
+  /// 官方公益服务器，用来做「重置」
+  static const String defaultBlockServer = HttpString.sponsorBlockBaseUrl;
 
   static bool _loaded = false;
 
@@ -42,6 +51,9 @@ abstract final class ZzSettings {
   static final RxList<String> skipCategories = RxList<String>.of(
     zzDefaultSkipCategories,
   );
+
+  /// 空降助手服务器（可以是官方域名，也可以是自建服务的 ip:端口）
+  static final RxString blockServer = RxString(defaultBlockServer);
 
   static void ensureLoaded() {
     if (_loaded) return;
@@ -88,7 +100,48 @@ abstract final class ZzSettings {
           .toList();
       if (list.isNotEmpty) skipCategories.assignAll(list);
     }
+    final savedServer = GStorage.setting.get(blockServerKey);
+    if (savedServer is String) {
+      final server = normalizeBlockServer(savedServer);
+      if (server != null) {
+        blockServer.value = server;
+        AccountManager.blockServer = server;
+      }
+    }
   }
+
+  /// 把用户输入整理成能直接发请求的地址；整理不出来返回 null
+  ///
+  /// - `192.168.1.8:8080` → `http://192.168.1.8:8080`（自建服务多半没证书）
+  /// - `bsbsb.top` → `https://bsbsb.top`（域名默认走 https）
+  static String? normalizeBlockServer(String input) {
+    var text = input.trim();
+    if (text.isEmpty) return null;
+    if (!text.contains('://')) {
+      final host = text.split('/').first.split(':').first;
+      final isIp =
+          RegExp(r'^\d{1,3}(\.\d{1,3}){3}$').hasMatch(host) ||
+          host == 'localhost';
+      text = '${isIp ? 'http' : 'https'}://$text';
+    }
+    // 去掉结尾多余的斜杠，否则会拼出 //api/xxx
+    text = text.replaceAll(RegExp(r'/+$'), '');
+    final uri = Uri.tryParse(text);
+    if (uri == null || uri.host.isEmpty) return null;
+    if (uri.scheme != 'http' && uri.scheme != 'https') return null;
+    return text;
+  }
+
+  static Future<void> setBlockServer(String value) async {
+    final server = normalizeBlockServer(value);
+    if (server == null) return;
+    blockServer.value = server;
+    await GStorage.setting.put(blockServerKey, server);
+    // 这个静态值负责判断哪些 cookie 不该带给第三方服务器
+    AccountManager.blockServer = server;
+  }
+
+  static Future<void> resetBlockServer() => setBlockServer(defaultBlockServer);
 
   static List<String> _normalize(List raw) => raw
       .whereType<String>()
