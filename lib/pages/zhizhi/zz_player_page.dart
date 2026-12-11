@@ -183,13 +183,13 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
     }
   }
 
-  Future<void> _playAt(int index, {int partIndex = 0}) async {
+  Future<void> _playAt(int index, {int? partIndex}) async {
     final player = _player;
     if (player == null || _ended) return;
     final token = ++_token;
     setState(() {
       _index = index;
-      _partIndex = partIndex;
+      _partIndex = partIndex ?? 0;
       _parts = const [];
       _resolving = true;
       _error = null;
@@ -209,17 +209,24 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
         // 分集信息拿不到就当单 P 播，别连正片都不放
       }
       if (!mounted || token != _token || _ended) return;
+      // 没指定第几集时：点开的若是合集里的某一集，就从那一集开始，不要从头播
+      var start = partIndex ?? 0;
+      if (partIndex == null && parts.length > 1) {
+        final current = widget.videos[index].bvid;
+        final hit = parts.indexWhere((e) => e.bvid == current);
+        if (hit > 0) start = hit;
+      }
       final safePart = parts.isEmpty
           ? 0
-          : partIndex.clamp(0, parts.length - 1);
+          : start.clamp(0, parts.length - 1);
       setState(() {
         _parts = parts;
         _partIndex = safePart;
       });
-      final source = await ZzService.resolve(
-        widget.videos[index].bvid,
-        cid: parts.isEmpty ? null : parts[safePart].cid,
-      );
+      // 合集里每集是独立视频，得用它自己的 bvid 取流
+      final part = parts.isEmpty ? null : parts[safePart];
+      final bvid = part?.bvid ?? widget.videos[index].bvid;
+      final source = await ZzService.resolve(bvid, cid: part?.cid);
       if (!mounted || token != _token || _ended) return;
       _source = source;
       String url = source.video;
@@ -233,7 +240,7 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
       if (!mounted || token != _token) return;
       setState(() => _resolving = false);
       // 空降助手：和播放并行去查，查到了就自动跳
-      _loadSegments(token, widget.videos[index].bvid, source.cid);
+      _loadSegments(token, bvid, source.cid);
     } catch (e) {
       if (!mounted || token != _token) return;
       _fail(e is ZzException ? e.message : '这条视频放不出来，换一条吧');
@@ -341,10 +348,13 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
     final source = _source;
     final item = widget.videos[_index];
     if (source == null) return;
+    // 合集里每集是独立视频，投屏也要用它自己的 aid
+    final aid = _part?.aid ?? item.aid;
+    final title = _part?.title.isNotEmpty == true ? _part!.title : item.title;
     SmartDialog.showLoading();
     final res = await VideoHttp.tvPlayUrl(
       cid: source.cid,
-      objectId: item.aid,
+      objectId: aid,
       playurlType: 1,
       qn: 80,
     );
@@ -363,7 +373,7 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
       showSystemBar();
       await Get.toNamed(
         '/dlna',
-        parameters: {'url': url, 'title': item.title},
+        parameters: {'url': url, 'title': title},
       );
       if (!mounted) return;
       await landscapeLeftMode();
@@ -407,7 +417,6 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
 
   @override
   Widget build(BuildContext context) {
-    final padding = MediaQuery.paddingOf(context);
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
@@ -419,20 +428,6 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
               child: _buildVideo(),
             ),
           ),
-          // 片名常驻左上角：控制条藏起来也一直能看到在放什么
-          if (!_ended)
-            Positioned(
-              top: padding.top + 10,
-              left: padding.left + 16,
-              child: IgnorePointer(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: MediaQuery.sizeOf(context).width * 0.62,
-                  ),
-                  child: _buildTitle(),
-                ),
-              ),
-            ),
           if (!_ended)
             Positioned.fill(
               child: IgnorePointer(
@@ -450,6 +445,7 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
     );
   }
 
+  /// 片名 + 第几集：跟着控制条一起显隐
   Widget _buildTitle() {
     const titleStyle = TextStyle(
       color: Colors.white,
@@ -554,6 +550,16 @@ class _ZzPlayerPageState extends State<ZzPlayerPage>
     );
     return Stack(
       children: [
+        Positioned(
+          top: padding.top + 12,
+          left: padding.left + 16,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.sizeOf(context).width * 0.6,
+            ),
+            child: _buildTitle(),
+          ),
+        ),
         Positioned(
           left: 0,
           right: 0,

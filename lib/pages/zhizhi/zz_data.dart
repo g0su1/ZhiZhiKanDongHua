@@ -222,13 +222,15 @@ class ZzSource {
   final int cid;
 }
 
-/// 一集（B 站的分 P）：同一个 bvid 下按 cid 区分
+/// 一集：可能是同一个 bvid 下的分 P，也可能是合集里的一条独立视频
 class ZzPart {
   const ZzPart({
     required this.cid,
     required this.index,
     required this.title,
     required this.duration,
+    this.bvid,
+    this.aid,
   });
 
   final int cid;
@@ -236,10 +238,14 @@ class ZzPart {
   /// 第几集，从 1 开始
   final int index;
 
-  /// 分 P 标题，可能是「第1集」这种，也可能为空
+  /// 分 P / 分集标题，可能是「第1集」这种，也可能为空
   final String title;
 
   final Duration duration;
+
+  /// 合集里每集是独立视频，自带 bvid / aid；分 P 时为空（沿用外层视频的）
+  final String? bvid;
+  final int? aid;
 
   /// 界面上怎么称呼这一集
   String get label {

@@ -9,6 +9,8 @@ import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/search/result.dart';
 import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
+import 'package:PiliPlus/models_new/video/video_detail/data.dart';
+import 'package:PiliPlus/models_new/video/video_detail/episode.dart';
 import 'package:PiliPlus/pages/zhizhi/zz_data.dart';
 import 'package:PiliPlus/pages/zhizhi/zz_settings.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
@@ -269,41 +271,108 @@ abstract final class ZzService {
     }
   }
 
-  /// 分集（分 P）列表，按集数从小到大
+  /// 分集列表，按集数从小到大
   ///
-  /// 单 P 视频会返回只有一条的列表，也可能拿不到（网络抖动）——
+  /// B 站上「52 集合集」有两种形态，都要认：
+  /// 1. 分 P（`pages`）：同一个 bvid，不同 cid
+  /// 2. 合集（`ugc_season`）：每一集是独立视频，bvid 和 cid 都不一样
+  /// 单集视频会返回只有一条的列表，也可能拿不到（网络抖动）——
   /// 拿不到就当单集播，不能因为分集信息失败连正片都不放。
   static final Map<String, List<ZzPart>> _partCache = {};
 
   static Future<List<ZzPart>> fetchParts(String bvid) async {
     final cached = _partCache[bvid];
     if (cached != null) return cached;
-    final res = await Request().get(
-      Api.ab2c,
-      queryParameters: {'bvid': bvid},
-    );
-    final parts = <ZzPart>[];
-    final data = res.data is Map ? res.data['data'] : null;
-    if (res.data is Map && res.data['code'] == 0 && data is List) {
-      for (var i = 0; i < data.length; i++) {
-        final item = data[i];
-        if (item is! Map) continue;
-        final cid = item['cid'];
-        if (cid is! int) continue;
-        parts.add(
+    final parts = await _fetchParts(bvid);
+    _partCache[bvid] = parts;
+    return parts;
+  }
+
+  static Future<List<ZzPart>> _fetchParts(String bvid) async {
+    try {
+      final res = await VideoHttp.videoIntro(bvid: bvid);
+      if (res case Success(:final response)) {
+        final fromPages = _partsFromPages(response);
+        if (fromPages.length > 1) return fromPages;
+        final fromSeason = _partsFromSeason(response);
+        if (fromSeason.length > 1) return fromSeason;
+        if (fromPages.isNotEmpty) return fromPages;
+      }
+    } catch (_) {
+      // 详情拿不到就退回只认分 P 的老接口
+    }
+    return _partsFromPagelist(bvid);
+  }
+
+  static List<ZzPart> _partsFromPages(VideoDetailData data) {
+    final pages = data.pages;
+    if (pages == null || pages.isEmpty) return const [];
+    final list = <ZzPart>[];
+    for (var i = 0; i < pages.length; i++) {
+      final cid = pages[i].cid;
+      if (cid == null || cid <= 0) continue;
+      list.add(
+        ZzPart(
+          cid: cid,
+          index: list.length + 1,
+          title: (pages[i].part ?? '').trim(),
+          duration: Duration(seconds: pages[i].duration ?? 0),
+        ),
+      );
+    }
+    return list;
+  }
+
+  static List<ZzPart> _partsFromSeason(VideoDetailData data) {
+    final sections = data.ugcSeason?.sections;
+    if (sections == null || sections.isEmpty) return const [];
+    final list = <ZzPart>[];
+    for (final section in sections) {
+      for (final episode in section.episodes ?? const <EpisodeItem>[]) {
+        final cid = episode.cid ?? episode.page?.cid;
+        if (cid == null || cid <= 0) continue;
+        list.add(
           ZzPart(
             cid: cid,
-            index: i + 1,
-            title: (item['part'] as String?)?.trim() ?? '',
+            index: list.length + 1,
+            title: (episode.title ?? '').trim(),
             duration: Duration(
-              seconds: (item['duration'] as num?)?.toInt() ?? 0,
+              seconds: episode.arc?.duration ?? episode.page?.duration ?? 0,
             ),
+            bvid: episode.bvid,
+            aid: episode.aid ?? episode.arc?.aid,
           ),
         );
       }
     }
-    _partCache[bvid] = parts;
-    return parts;
+    return list;
+  }
+
+  static Future<List<ZzPart>> _partsFromPagelist(String bvid) async {
+    try {
+      final res = await Request().get(Api.ab2c, queryParameters: {'bvid': bvid});
+      final data = res.data is Map ? res.data['data'] : null;
+      if (res.data is Map && res.data['code'] == 0 && data is List) {
+        final list = <ZzPart>[];
+        for (final item in data) {
+          if (item is! Map) continue;
+          final cid = item['cid'];
+          if (cid is! int || cid <= 0) continue;
+          list.add(
+            ZzPart(
+              cid: cid,
+              index: list.length + 1,
+              title: (item['part'] as String?)?.trim() ?? '',
+              duration: Duration(
+                seconds: (item['duration'] as num?)?.toInt() ?? 0,
+              ),
+            ),
+          );
+        }
+        return list;
+      }
+    } catch (_) {}
+    return const [];
   }
 
   /// 取某个视频的可播放地址（附带 cid，投屏要用）
