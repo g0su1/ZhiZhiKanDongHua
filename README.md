@@ -2,12 +2,12 @@
 
 给小朋友看动画片用的小工具：**先定看多久、再看什么，到点必须停。**
 
-基于 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus)（Flutter）的播放内核改造，独立包名与独立签名，与 PiliPlus 原版互不影响、可共存。
+独立包名与独立签名，可与其他客户端共存安装。
 
 | 项 | 值 |
 |---|---|
 | 包名 | `com.zhizhi.donghua` |
-| 版本 | `0.1.2`（versionCode 3） |
+| 版本 | `0.2.0`（versionCode 4） |
 | 架构 | `arm64-v8a` only |
 | 应用名 | 知知要看动画片 |
 
@@ -18,7 +18,7 @@
 1. 打开 Komi Store，搜索仓库 `g0su1/ZhiZhiKanDongHua`（或直接粘贴仓库链接）
 2. 详情页会列出 Release 里的 APK，点安装
 
-也可以直接下 Release 里的 `ZhiZhiKanDongHua-0.1.2-arm64-v8a.apk` 侧载。仅支持 64 位 ARM 设备（Android 6.0+）。
+也可以直接下 Release 里的 `ZhiZhiKanDongHua-0.2.0-arm64-v8a.apk` 侧载。仅支持 64 位 ARM 设备（Android 6.0+）。
 
 ## 打开 App 要密码
 
@@ -66,7 +66,7 @@
 
 ## 构建
 
-环境：Flutter 3.47.9、JDK 17、Android SDK 37、NDK。
+环境：Flutter 3.47.9、JDK 17、Android SDK 37、Gradle 9.8.1、AGP 9.4.1、Kotlin 2.4.20、NDK。
 
 签名文件不入库（`android/key.properties`、`*.jks` 已忽略），自己构建时先生成一份：
 
@@ -94,9 +94,17 @@ flutter build apk --release --target-platform android-arm64
 
 产物：`build/app/outputs/flutter-apk/app-release.apk`
 
+## 最近版本变更
+
+| 版本 | 变更内容 |
+|---|---|
+| 0.2.0 (4) | 基础依赖统一升级：Flutter 3.47.9、Gradle 9.8.1、AGP 9.4.1、Kotlin 2.4.20、compileSdk/targetSdk 37、JDK 17；中版本升级 |
+| 0.1.2 (3) | 合集逐集连播（ugc_season）、左上常驻片名随控制条显隐、左下上一集/下一集 |
+| 0.1.1 (2) | 启动密码校验（改密码需先验原密码）、空降助手自定义服务器与连通性检查/状态行 |
+
 ## 代码位置
 
-改造集中在这几个文件，其余保持 PiliPlus 原样：
+主要改造文件：
 
 ```
 lib/pages/zhizhi/
@@ -115,6 +123,6 @@ lib/models/search/result.dart           搜索条目补充 typeid / tname（分�
 
 ## 声明
 
-- 本项目是 PiliPlus 的衍生作品，遵循 **GPL-3.0**（见 `LICENSE`），仅供学习与自用。
+- 遵循 **GPL-3.0**（见 `LICENSE`），仅供学习与自用。
 - 视频内容来自哔哩哔哩，版权归原作者与平台所有；本应用不存储、不转码、不分发任何视频，只做「按关键词找片子 + 限时播放」。
 - 与哔哩哔哩官方无关。

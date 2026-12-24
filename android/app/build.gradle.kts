@@ -33,7 +33,7 @@ android {
         minSdk = flutter.minSdkVersion
         targetSdk = 37
         versionCode = flutter.versionCode
-        versionName = "0.1.2"
+        versionName = "0.2.0"
     }
 
     packagingOptions {
